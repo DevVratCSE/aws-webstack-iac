@@ -1,0 +1,35 @@
+# Checkov configuration, picked up automatically when checkov runs from the repo root
+# (`make checkov`, CI). Each skipped check is a deliberate dev/cost trade-off that is
+# explained in docs/security.md. Re-evaluate this list before using the stack for
+# anything long-lived. Only checks that actually fail are listed: if a new Checkov
+# release adds or renames a check, CI will surface it instead of hiding it.
+framework:
+  - terraform
+compact: true
+quiet: true
+download-external-modules: false
+skip-check:
+  # --- ALB ---------------------------------------------------------------------
+  - CKV_AWS_91    # ALB access logs: needs a log bucket + ELB bucket policy (roadmap)
+  - CKV2_AWS_28   # WAF in front of the ALB: billed per web ACL and rule
+  - CKV_AWS_150   # ALB deletion protection: off so `make destroy` works in dev (variable)
+  - CKV_AWS_2     # HTTP listener: HTTPS needs a certificate/domain; set certificate_arn to redirect
+  - CKV_AWS_378   # HTTP to targets: TLS ends at the ALB, target traffic stays inside the VPC
+  - CKV_AWS_260   # Port 80 open to the world on the ALB (public endpoint); app SG rule only admits the ALB SG
+  # --- Network -----------------------------------------------------------------
+  - CKV_AWS_394   # AZ data source not pinned by zone ID: we take the first az_count zones (roadmap: azs variable)
+  # --- RDS ---------------------------------------------------------------------
+  - CKV_AWS_157   # Multi-AZ: roughly doubles cost; variable multi_az
+  - CKV_AWS_118   # Enhanced monitoring: extra cost (roadmap)
+  - CKV_AWS_129   # Log exports: variable enable_log_exports (CloudWatch ingestion is billed)
+  - CKV2_AWS_30   # Postgres query logging: noisy and billed in dev
+  - CKV_AWS_353   # Performance Insights: not offered on every micro instance class
+  - CKV_AWS_293   # Deletion protection: module default true; dev sets false to stay destroyable
+  # --- S3 (backups + state) -------------------------------------------------------
+  - CKV_AWS_18    # Access logging: would need a separate log bucket
+  - CKV_AWS_144   # Cross-region replication: doubles storage, not needed for dev
+  - CKV_AWS_145   # SSE-KMS by default: SSE-S3 used; backups module accepts kms_key_arn
+  - CKV2_AWS_62   # Event notifications: nothing consumes them
+  # --- DynamoDB lock table --------------------------------------------------------
+  - CKV_AWS_119   # Customer-managed key: lock items are transient
+  - CKV_AWS_28    # Point-in-time recovery: lock items are transient

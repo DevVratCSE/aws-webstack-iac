@@ -1,0 +1,15 @@
+---
+# Entry point: harden every web server, then configure Nginx and the sample app.
+#
+#   ansible-playbook -i inventory/aws_ec2.yml site.yml          # instances from AWS tags
+#   ansible-playbook -i inventory/static/hosts.yml site.yml     # hand-written inventory
+- name: Harden and configure web servers
+  hosts: web
+  become: true
+  gather_facts: true
+
+  roles:
+    - role: server_hardening
+      tags: [hardening]
+    - role: web
+      tags: [web]

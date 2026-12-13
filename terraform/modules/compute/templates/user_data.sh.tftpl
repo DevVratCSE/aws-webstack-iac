@@ -1,0 +1,59 @@
+#!/bin/bash
+# Minimal first-boot bootstrap. Its only jobs are:
+#   1. move SSH to the custom port so the security group and Ansible agree from boot one;
+#   2. serve a health check so the ALB marks the instance healthy before Ansible runs.
+# Everything else (hardening, Nginx headers, the app vhost) is owned by Ansible.
+set -euo pipefail
+exec > >(tee -a /var/log/bootstrap.log) 2>&1
+
+echo "[bootstrap] ${name_prefix}: starting at $(date -u +%FT%TZ)"
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -y
+apt-get install -y nginx
+
+# --- SSH on the custom port -------------------------------------------------
+install -d -m 0755 /etc/ssh/sshd_config.d
+cat > /etc/ssh/sshd_config.d/00-bootstrap-port.conf <<'EOF'
+# Written by user_data; superseded by the Ansible server_hardening role.
+Port ${ssh_port}
+PermitRootLogin no
+PasswordAuthentication no
+EOF
+chmod 0644 /etc/ssh/sshd_config.d/00-bootstrap-port.conf
+install -d -m 0755 /run/sshd
+sshd -t
+
+# Ubuntu 22.10+ starts sshd via ssh.socket, whose port comes from a generator rather
+# than sshd_config. Use the plain service instead so the Port above is authoritative
+# (the Ansible role does the same). On 22.04 there is no ssh.socket; ignore the error.
+systemctl disable --now ssh.socket 2>/dev/null || true
+systemctl daemon-reload
+systemctl enable ssh.service
+systemctl restart ssh.service
+
+# --- Health check page ------------------------------------------------------
+cat > /etc/nginx/sites-available/bootstrap <<'EOF'
+server {
+    listen ${app_port} default_server;
+    server_tokens off;
+
+    location = ${health_check_path} {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    location / {
+        default_type text/plain;
+        return 200 "bootstrap: waiting for Ansible\n";
+    }
+}
+EOF
+rm -f /etc/nginx/sites-enabled/default
+ln -sf /etc/nginx/sites-available/bootstrap /etc/nginx/sites-enabled/bootstrap
+nginx -t
+systemctl enable --now nginx
+systemctl reload nginx
+
+echo "[bootstrap] done at $(date -u +%FT%TZ)"

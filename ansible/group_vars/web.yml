@@ -1,0 +1,17 @@
+---
+# Shared settings for every host in the "web" group. Role defaults are documented in
+# roles/*/defaults/main.yml; override only what differs here.
+
+# Must match ssh_port in terraform/envs/dev (user_data moves SSH there at boot).
+server_hardening_ssh_port: 2222
+
+# Public keys allowed to log in as the admin user. Placeholder: put your own key here
+# (or keep it empty and rely on the EC2 key pair / SSM).
+server_hardening_ssh_authorized_keys: []
+#  - "ssh-ed25519 AAAA...replace-me... you@laptop"
+
+# Ports UFW allows in addition to SSH.
+server_hardening_ufw_allowed_tcp_ports:
+  - 80
+
+web_server_name: "_"

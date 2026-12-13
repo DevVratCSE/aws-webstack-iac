@@ -1,0 +1,13 @@
+# Copy to terraform.tfvars (git-ignored). Placeholders only.
+aws_region = "us-east-1"
+project    = "webstack"
+
+# Cost guardrail: a monthly threshold YOU choose (not an estimate of the stack's
+# cost). You get mail at 50% of actual and 100% of forecasted spend. Check the AWS
+# Budgets pricing page for how many budgets your account gets without charge.
+budget_email       = "you@example.com"
+monthly_budget_usd = "5"
+
+# GitHub OIDC roles for CI (optional). Use your own owner/repo.
+# github_repository    = "your-user/aws-webstack-iac"
+# create_oidc_provider = true

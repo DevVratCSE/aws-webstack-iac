@@ -1,0 +1,254 @@
+name: terraform
+
+# Static checks on every PR and push; a real plan (posted as a PR comment) for PRs
+# from this repository; apply/destroy only by hand, through a protected environment.
+#
+# Repository configuration (see docs/oidc-setup.md):
+#   secrets.AWS_PLAN_ROLE_ARN       role assumed for plans on pull requests
+#   secrets.AWS_APPLY_ROLE_ARN      role assumed for apply/destroy (store it as an
+#                                   *environment* secret of the "dev" environment)
+#   vars.AWS_REGION                 e.g. us-east-1
+#   vars.TF_STATE_BUCKET            output "state_bucket" of terraform/bootstrap
+#   vars.TF_LOCK_TABLE              output "lock_table" of terraform/bootstrap
+#   vars.ALARM_EMAIL                optional, passed as TF_VAR_alarm_email
+#   environment "dev"               with required reviewers
+
+on:
+  pull_request:
+    paths:
+      - "terraform/**"
+      - ".tflint.hcl"
+      - ".checkov.yaml"
+      - ".github/workflows/terraform.yml"
+  push:
+    branches: [main]
+    paths:
+      - "terraform/**"
+      - ".tflint.hcl"
+      - ".checkov.yaml"
+      - ".github/workflows/terraform.yml"
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "What to run against the dev environment"
+        type: choice
+        options: [plan, apply, destroy]
+        default: plan
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TF_VERSION: "1.17.3"
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  TF_ENV_DIR: terraform/envs/dev
+
+jobs:
+  static:
+    name: fmt / validate / tflint / checkov
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform fmt -check
+        run: terraform fmt -check -recursive -diff terraform
+
+      - name: terraform init -backend=false && validate (every root and module)
+        run: |
+          set -euo pipefail
+          for dir in terraform/bootstrap terraform/envs/dev terraform/modules/*; do
+            echo "::group::$dir"
+            terraform -chdir="$dir" init -backend=false -input=false -no-color
+            terraform -chdir="$dir" validate -no-color
+            echo "::endgroup::"
+          done
+
+      - uses: terraform-linters/setup-tflint@v6
+        with:
+          tflint_version: latest
+
+      - name: tflint
+        working-directory: terraform
+        run: |
+          tflint --init --config "$GITHUB_WORKSPACE/.tflint.hcl"
+          tflint --recursive --config "$GITHUB_WORKSPACE/.tflint.hcl" --format compact
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # avoids rate limits when downloading the ruleset
+
+      - name: checkov
+        uses: bridgecrewio/checkov-action@v12
+        with:
+          directory: terraform
+          framework: terraform
+          config_file: .checkov.yaml
+          output_format: cli
+          quiet: true
+
+  plan:
+    name: plan (PR comment)
+    needs: static
+    # Fork PRs get no secrets, so only plan for branches in this repository,
+    # and only once the AWS side is configured (docs/oidc-setup.md); until
+    # then the job is skipped instead of failing on every PR.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      vars.AWS_REGION != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # OIDC token for AWS
+      pull-requests: write # PR comment
+    env:
+      TF_VAR_alarm_email: ${{ vars.ALARM_EMAIL }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Configure AWS credentials (OIDC, plan role)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_PLAN_ROLE_ARN }}
+          role-session-name: gha-plan-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: terraform init
+        run: >-
+          terraform -chdir="$TF_ENV_DIR" init -input=false -no-color
+          -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          -backend-config="key=envs/dev/terraform.tfstate"
+          -backend-config="region=${{ vars.AWS_REGION }}"
+          -backend-config="dynamodb_table=${{ vars.TF_LOCK_TABLE }}"
+          -backend-config="use_lockfile=true"
+          -backend-config="encrypt=true"
+
+      - name: terraform plan
+        id: plan
+        run: |
+          set -o pipefail
+          terraform -chdir="$TF_ENV_DIR" plan -input=false -no-color -lock-timeout=5m -out=tfplan \
+            | tee plan.txt
+        continue-on-error: true
+
+      - name: Post plan as PR comment
+        uses: actions/github-script@v9
+        env:
+          PLAN_OUTCOME: ${{ steps.plan.outcome }}
+        with:
+          script: |
+            const fs = require('fs');
+            const marker = '<!-- terraform-plan:envs/dev -->';
+            let plan = fs.existsSync('plan.txt') ? fs.readFileSync('plan.txt', 'utf8') : 'plan.txt not found';
+            const max = 60000; // GitHub comments are limited to 65536 characters
+            if (plan.length > max) {
+              plan = '...(truncated, see the job log)...\n' + plan.slice(-max);
+            }
+            const body = [
+              marker,
+              `### Terraform plan: \`envs/dev\` (${process.env.PLAN_OUTCOME})`,
+              '',
+              '<details><summary>Show plan</summary>',
+              '',
+              '```hcl',
+              plan,
+              '```',
+              '</details>',
+              '',
+              `Commit ${context.sha.substring(0, 7)}, run [#${context.runNumber}](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}).`,
+            ].join('\n');
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              per_page: 100,
+            });
+            const existing = comments.find(c => c.user.type === 'Bot' && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner, repo: context.repo.repo, comment_id: existing.id, body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo, issue_number: context.issue.number, body,
+              });
+            }
+
+      - name: Fail the job if plan failed
+        if: steps.plan.outcome != 'success'
+        run: exit 1
+
+  apply:
+    name: ${{ inputs.action }} (manual)
+    needs: static
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      (inputs.action == 'apply' || inputs.action == 'destroy' || inputs.action == 'plan')
+    runs-on: ubuntu-latest
+    # Required reviewers on this environment gate every run of this job.
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TF_VAR_alarm_email: ${{ vars.ALARM_EMAIL }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Configure AWS credentials (OIDC, apply role)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+          role-session-name: gha-${{ inputs.action }}-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: terraform init
+        run: >-
+          terraform -chdir="$TF_ENV_DIR" init -input=false -no-color
+          -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          -backend-config="key=envs/dev/terraform.tfstate"
+          -backend-config="region=${{ vars.AWS_REGION }}"
+          -backend-config="dynamodb_table=${{ vars.TF_LOCK_TABLE }}"
+          -backend-config="use_lockfile=true"
+          -backend-config="encrypt=true"
+
+      - name: terraform plan
+        env:
+          ACTION: ${{ inputs.action }}
+        run: |
+          set -euo pipefail
+          extra=""
+          if [ "$ACTION" = "destroy" ]; then extra="-destroy"; fi
+          terraform -chdir="$TF_ENV_DIR" plan $extra -input=false -no-color -lock-timeout=5m -out=tfplan
+          terraform -chdir="$TF_ENV_DIR" show -no-color tfplan > "$RUNNER_TEMP/plan.txt"
+          {
+            echo "### terraform $ACTION plan"
+            echo '```'
+            tail -c 60000 "$RUNNER_TEMP/plan.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Applies exactly the plan reviewed above (a saved plan file cannot drift).
+      - name: terraform apply
+        if: inputs.action == 'apply' || inputs.action == 'destroy'
+        run: terraform -chdir="$TF_ENV_DIR" apply -input=false -no-color -lock-timeout=5m tfplan

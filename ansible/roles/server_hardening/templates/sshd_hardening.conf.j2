@@ -1,0 +1,33 @@
+# {{ ansible_managed }}
+# Loaded before other drop-ins; sshd keeps the first value it reads for each keyword.
+
+Port {{ server_hardening_ssh_port }}
+
+# Keys only: no passwords, no keyboard-interactive, no root.
+PermitRootLogin no
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+AuthenticationMethods publickey
+
+# Limit brute force and idle sessions.
+MaxAuthTries {{ server_hardening_ssh_max_auth_tries }}
+MaxSessions 4
+LoginGraceTime {{ server_hardening_ssh_login_grace_time }}
+ClientAliveInterval {{ server_hardening_ssh_client_alive_interval }}
+ClientAliveCountMax {{ server_hardening_ssh_client_alive_count_max }}
+
+# No tunnelling or forwarding from a web server.
+X11Forwarding no
+AllowTcpForwarding no
+AllowAgentForwarding no
+PermitTunnel no
+PermitUserEnvironment no
+
+# Log key fingerprints so logins can be traced to a specific key.
+LogLevel VERBOSE
+{% if server_hardening_ssh_allow_users | length > 0 %}
+
+AllowUsers {{ server_hardening_ssh_allow_users | join(' ') }}
+{% endif %}

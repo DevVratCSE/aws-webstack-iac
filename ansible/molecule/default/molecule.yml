@@ -1,0 +1,54 @@
+---
+# Run from the ansible/ directory:  molecule test
+# Needs Docker plus: pip install -r requirements-dev.txt
+dependency:
+  name: galaxy
+  options:
+    requirements-file: ${MOLECULE_PROJECT_DIRECTORY}/requirements.yml
+
+driver:
+  name: docker
+
+platforms:
+  # systemd-enabled Ubuntu image so services (ssh, nginx, fail2ban) really start.
+  - name: webstack-noble
+    image: ${MOLECULE_DISTRO_IMAGE:-geerlingguy/docker-ubuntu2404-ansible:latest}
+    pre_build_image: true
+    command: ""
+    privileged: true
+    cgroupns_mode: host
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    groups:
+      - web
+
+provisioner:
+  name: ansible
+  env:
+    ANSIBLE_ROLES_PATH: ${MOLECULE_PROJECT_DIRECTORY}/roles
+  inventory:
+    group_vars:
+      web:
+        server_hardening_ssh_port: 2222
+        # Rules and defaults are written and verified, but iptables is not switched
+        # on inside the container (it would affect the CI runner's network namespace).
+        server_hardening_ufw_activate: false
+        server_hardening_auditd_enabled: true
+        web_listen_ipv6: false
+
+verifier:
+  name: ansible
+
+scenario:
+  test_sequence:
+    - dependency
+    - cleanup
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - cleanup
+    - destroy

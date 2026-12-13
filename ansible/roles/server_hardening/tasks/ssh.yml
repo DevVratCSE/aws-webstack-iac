@@ -1,0 +1,76 @@
+---
+- name: Ensure the sshd privilege separation directory exists
+  ansible.builtin.file:
+    path: /run/sshd
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Ensure sshd reads drop-in configuration files
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    line: Include /etc/ssh/sshd_config.d/*.conf
+    insertbefore: BOF
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart ssh
+
+- name: Remove the first-boot SSH drop-in written by Terraform user_data
+  ansible.builtin.file:
+    path: /etc/ssh/sshd_config.d/00-bootstrap-port.conf
+    state: absent
+  notify: Restart ssh
+
+# sshd uses the FIRST value it sees for most options, so this sorts before
+# 50-cloud-init.conf and any package defaults.
+- name: Install hardened sshd drop-in
+  ansible.builtin.template:
+    src: sshd_hardening.conf.j2
+    dest: /etc/ssh/sshd_config.d/00-hardening.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart ssh
+
+- name: Authorise admin public keys
+  ansible.posix.authorized_key:
+    user: "{{ server_hardening_ssh_admin_user }}"
+    key: "{{ item }}"
+    state: present
+  loop: "{{ server_hardening_ssh_authorized_keys }}"
+  loop_control:
+    label: "{{ item | truncate(40) }}"
+
+- name: Validate the complete sshd configuration
+  ansible.builtin.command: /usr/sbin/sshd -t
+  changed_when: false
+
+# Ubuntu 22.10+ starts sshd through ssh.socket, which takes its listen port from a
+# generator instead of sshd_config. Switching back to a plain ssh.service makes the
+# Port directive authoritative again and keeps behaviour identical on 22.04 and 24.04.
+- name: Check whether an ssh.socket unit exists
+  ansible.builtin.systemd_service:
+    name: ssh.socket
+  register: server_hardening_ssh_socket
+  failed_when: false
+
+- name: Disable SSH socket activation
+  ansible.builtin.systemd_service:
+    name: ssh.socket
+    enabled: false
+    state: stopped
+  when: (server_hardening_ssh_socket.status.LoadState | default('not-found')) != 'not-found'
+  notify: Restart ssh
+
+- name: Enable the standalone ssh service
+  ansible.builtin.systemd_service:
+    name: ssh.service
+    enabled: true
+  notify: Restart ssh
+
+# Restart now rather than at the end of the play, so the window in which sshd is not
+# listening (after the socket is stopped) is as short as possible.
+- name: Apply SSH changes immediately
+  ansible.builtin.meta: flush_handlers

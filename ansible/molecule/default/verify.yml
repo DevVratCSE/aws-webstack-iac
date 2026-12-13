@@ -1,0 +1,155 @@
+---
+- name: Verify hardening and web configuration
+  hosts: all
+  become: true
+  gather_facts: false
+
+  vars:
+    expected_ssh_port: 2222
+
+  tasks:
+    # ---------------------------------------------------------------- SSH
+    - name: Dump the effective sshd configuration
+      ansible.builtin.command: /usr/sbin/sshd -T
+      register: sshd_effective
+      changed_when: false
+
+    - name: Assert sshd is key-only, root-less and on the custom port
+      ansible.builtin.assert:
+        that:
+          - "'port ' ~ expected_ssh_port in sshd_effective.stdout_lines"
+          - "'permitrootlogin no' in sshd_effective.stdout_lines"
+          - "'passwordauthentication no' in sshd_effective.stdout_lines"
+          - "'kbdinteractiveauthentication no' in sshd_effective.stdout_lines"
+          - "'pubkeyauthentication yes' in sshd_effective.stdout_lines"
+          - "'x11forwarding no' in sshd_effective.stdout_lines"
+          - "'maxauthtries 3' in sshd_effective.stdout_lines"
+        fail_msg: "Effective sshd settings are not hardened as expected."
+
+    - name: Read ssh.service state
+      ansible.builtin.systemd_service:
+        name: ssh.service
+      register: ssh_unit
+
+    - name: Assert sshd is running as a standalone service
+      ansible.builtin.assert:
+        that:
+          - ssh_unit.status.ActiveState == 'active'
+
+    - name: Check that sshd listens on the custom port
+      ansible.builtin.wait_for:
+        port: "{{ expected_ssh_port }}"
+        host: 127.0.0.1
+        timeout: 10
+
+    # ---------------------------------------------------------------- UFW
+    - name: Read UFW defaults
+      ansible.builtin.slurp:
+        src: /etc/default/ufw
+      register: ufw_defaults
+
+    - name: Read UFW user rules
+      ansible.builtin.slurp:
+        src: /etc/ufw/user.rules
+      register: ufw_rules
+
+    - name: Assert default-deny inbound and the allow list
+      ansible.builtin.assert:
+        that:
+          - "'DEFAULT_INPUT_POLICY=\"DROP\"' in (ufw_defaults.content | b64decode)"
+          - "'--dport ' ~ expected_ssh_port in (ufw_rules.content | b64decode)"
+          - "'--dport 80' in (ufw_rules.content | b64decode)"
+
+    - name: Read ufw.conf
+      ansible.builtin.slurp:
+        src: /etc/ufw/ufw.conf
+      register: ufw_conf
+
+    - name: Assert the UFW logging level was written
+      ansible.builtin.assert:
+        that:
+          - "'LOGLEVEL=low' in (ufw_conf.content | b64decode)"
+
+    # ---------------------------------------------------------------- fail2ban
+    - name: Test the fail2ban configuration
+      ansible.builtin.command: fail2ban-client -t
+      changed_when: false
+
+    - name: Read the sshd jail
+      ansible.builtin.slurp:
+        src: /etc/fail2ban/jail.d/sshd.local
+      register: jail
+
+    - name: Assert the sshd jail watches the custom port
+      ansible.builtin.assert:
+        that:
+          - "'[sshd]' in (jail.content | b64decode)"
+          - "'port    = ' ~ expected_ssh_port in (jail.content | b64decode)"
+
+    # ---------------------------------------------------------------- updates / sysctl / audit
+    - name: Read the auto-upgrades configuration
+      ansible.builtin.slurp:
+        src: /etc/apt/apt.conf.d/20auto-upgrades
+      register: auto_upgrades
+
+    - name: Read the sysctl hardening file
+      ansible.builtin.slurp:
+        src: /etc/sysctl.d/60-hardening.conf
+      register: sysctl_file
+
+    - name: Assert unattended upgrades and sysctl settings are in place
+      ansible.builtin.assert:
+        that:
+          - "'APT::Periodic::Unattended-Upgrade \"1\";' in (auto_upgrades.content | b64decode)"
+          - "'net.ipv4.tcp_syncookies = 1' in (sysctl_file.content | b64decode)"
+          - "'kernel.kptr_restrict = 2' in (sysctl_file.content | b64decode)"
+
+    - name: Check the audit rules file exists
+      ansible.builtin.stat:
+        path: /etc/audit/rules.d/50-hardening.rules
+      register: audit_rules
+
+    - name: Assert audit rules are installed
+      ansible.builtin.assert:
+        that:
+          - audit_rules.stat.exists
+
+    # ---------------------------------------------------------------- Nginx
+    - name: Request the health check
+      ansible.builtin.uri:
+        url: http://127.0.0.1/healthz
+        return_content: true
+      register: health
+
+    - name: Request the home page over "HTTP"
+      ansible.builtin.uri:
+        url: http://127.0.0.1/
+        return_content: true
+      register: home_http
+
+    - name: Request the home page as if the ALB terminated HTTPS
+      ansible.builtin.uri:
+        url: http://127.0.0.1/
+        headers:
+          X-Forwarded-Proto: https
+      register: home_https
+
+    - name: Request a dotfile
+      ansible.builtin.uri:
+        url: http://127.0.0.1/.env
+        status_code: 404
+
+    - name: Assert health, security headers and HSTS behaviour
+      ansible.builtin.assert:
+        that:
+          - health.status == 200
+          - health.content | trim == 'ok'
+          - home_http.status == 200
+          - "'sampleapp' in home_http.content"
+          - home_http.x_content_type_options == 'nosniff'
+          - home_http.x_frame_options == 'DENY'
+          - home_http.referrer_policy == 'strict-origin-when-cross-origin'
+          - "'default-src' in home_http.content_security_policy"
+          - home_http.server == 'nginx'
+          - home_http.strict_transport_security is not defined
+          - "'max-age=' in home_https.strict_transport_security"

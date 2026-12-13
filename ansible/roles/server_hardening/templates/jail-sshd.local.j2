@@ -1,0 +1,15 @@
+# {{ ansible_managed }}
+[DEFAULT]
+bantime  = {{ server_hardening_fail2ban_bantime }}
+findtime = {{ server_hardening_fail2ban_findtime }}
+maxretry = {{ server_hardening_fail2ban_maxretry }}
+ignoreip = {{ server_hardening_fail2ban_ignoreip | join(' ') }}
+# Bans are inserted as UFW rules so they show up in `ufw status`.
+banaction = ufw
+
+[sshd]
+enabled = true
+port    = {{ server_hardening_ssh_port }}
+# Read the systemd journal (Ubuntu 24.04 does not guarantee /var/log/auth.log).
+backend = systemd
+mode    = aggressive

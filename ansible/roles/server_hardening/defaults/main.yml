@@ -1,0 +1,108 @@
+---
+# ---------------------------------------------------------------------------
+# SSH
+# ---------------------------------------------------------------------------
+# Custom port. Moving off 22 does not stop a targeted attacker, but it removes most
+# drive-by brute-force noise from logs. Keep in sync with Terraform's ssh_port.
+server_hardening_ssh_port: 2222
+
+# Account that must keep key-based access after hardening.
+server_hardening_ssh_admin_user: ubuntu
+
+# Extra public keys to authorise for the admin user (strings like "ssh-ed25519 AAAA... comment").
+server_hardening_ssh_authorized_keys: []
+
+# Refuse to disable password login unless the admin user already has at least one key.
+server_hardening_ssh_lockout_check: true
+
+# Optional AllowUsers list. Empty = every account with a valid key may log in.
+server_hardening_ssh_allow_users: []
+
+server_hardening_ssh_max_auth_tries: 3
+server_hardening_ssh_login_grace_time: 30
+server_hardening_ssh_client_alive_interval: 300
+server_hardening_ssh_client_alive_count_max: 2
+
+# Sources allowed to reach SSH through UFW ("any" or CIDRs). The AWS security group
+# is the first filter; this is defence in depth.
+server_hardening_ssh_allowed_sources:
+  - any
+
+# ---------------------------------------------------------------------------
+# UFW firewall
+# ---------------------------------------------------------------------------
+# false = write the rules and defaults but do not switch UFW on (used in containers).
+server_hardening_ufw_activate: true
+server_hardening_ufw_logging: low
+server_hardening_ufw_allowed_tcp_ports:
+  - 80
+
+# ---------------------------------------------------------------------------
+# fail2ban
+# ---------------------------------------------------------------------------
+server_hardening_fail2ban_enabled: true
+server_hardening_fail2ban_maxretry: 5
+server_hardening_fail2ban_findtime: 10m
+server_hardening_fail2ban_bantime: 1h
+server_hardening_fail2ban_ignoreip:
+  - 127.0.0.1/8
+  - "::1"
+
+# ---------------------------------------------------------------------------
+# Unattended upgrades
+# ---------------------------------------------------------------------------
+server_hardening_unattended_upgrades_enabled: true
+server_hardening_unattended_upgrades_auto_reboot: false
+server_hardening_unattended_upgrades_reboot_time: "04:00"
+
+# ---------------------------------------------------------------------------
+# Kernel / network sysctl
+# ---------------------------------------------------------------------------
+server_hardening_sysctl_defaults:
+  # Drop spoofed packets whose source would not route back out the same interface.
+  net.ipv4.conf.all.rp_filter: 1
+  net.ipv4.conf.default.rp_filter: 1
+  # Ignore ICMP redirects and source routing: both let a LAN attacker reroute traffic.
+  net.ipv4.conf.all.accept_redirects: 0
+  net.ipv4.conf.default.accept_redirects: 0
+  net.ipv6.conf.all.accept_redirects: 0
+  net.ipv6.conf.default.accept_redirects: 0
+  net.ipv4.conf.all.secure_redirects: 0
+  net.ipv4.conf.all.send_redirects: 0
+  net.ipv4.conf.default.send_redirects: 0
+  net.ipv4.conf.all.accept_source_route: 0
+  net.ipv6.conf.all.accept_source_route: 0
+  net.ipv4.conf.all.log_martians: 1
+  # Smurf / bogus ICMP and SYN-flood protection.
+  net.ipv4.icmp_echo_ignore_broadcasts: 1
+  net.ipv4.icmp_ignore_bogus_error_responses: 1
+  net.ipv4.tcp_syncookies: 1
+  # A web server is not a router.
+  net.ipv4.ip_forward: 0
+  # Make kernel exploits harder: hide kernel pointers and dmesg, full ASLR.
+  kernel.kptr_restrict: 2
+  kernel.dmesg_restrict: 1
+  kernel.randomize_va_space: 2
+  kernel.yama.ptrace_scope: 1
+  kernel.unprivileged_bpf_disabled: 1
+  net.core.bpf_jit_harden: 2
+  # Block common /tmp link races and core dumps of setuid programs.
+  fs.protected_hardlinks: 1
+  fs.protected_symlinks: 1
+  fs.suid_dumpable: 0
+
+# Merged over the defaults; use it to override single keys (e.g. ip_forward for Docker hosts).
+server_hardening_sysctl_overrides: {}
+
+# ---------------------------------------------------------------------------
+# auditd (optional)
+# ---------------------------------------------------------------------------
+server_hardening_auditd_enabled: false
+
+# ---------------------------------------------------------------------------
+# Environment detection
+# ---------------------------------------------------------------------------
+# Inside containers (Molecule) sysctl, auditd and live firewall changes are skipped.
+server_hardening_in_container: >-
+  {{ (ansible_facts.virtualization_role | default('')) == 'guest'
+     and (ansible_facts.virtualization_type | default('')) in ['docker', 'container', 'podman', 'containerd', 'lxc'] }}

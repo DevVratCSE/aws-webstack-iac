@@ -1,0 +1,30 @@
+---
+- name: Prepare the test container
+  hosts: all
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Ensure the admin user exists
+      ansible.builtin.user:
+        name: ubuntu
+        shell: /bin/bash
+        create_home: true
+
+    # The role refuses to disable password logins unless the admin user already has a
+    # key. Seed a throwaway test key so that preflight check is exercised, not skipped.
+    - name: Create the admin .ssh directory
+      ansible.builtin.file:
+        path: /home/ubuntu/.ssh
+        state: directory
+        owner: ubuntu
+        group: ubuntu
+        mode: "0700"
+
+    - name: Seed a test authorized key
+      ansible.builtin.copy:
+        dest: /home/ubuntu/.ssh/authorized_keys
+        content: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMoleculeTestKeyOnlyNotARealKey00000000000 molecule-test\n"
+        owner: ubuntu
+        group: ubuntu
+        mode: "0600"

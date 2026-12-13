@@ -1,0 +1,28 @@
+---
+- name: Preflight checks
+  ansible.builtin.import_tasks: preflight.yml
+
+- name: Install baseline packages
+  ansible.builtin.import_tasks: packages.yml
+
+# Firewall first so the custom SSH port is allowed before sshd moves to it.
+- name: Configure UFW firewall
+  ansible.builtin.import_tasks: firewall.yml
+
+- name: Harden OpenSSH
+  ansible.builtin.import_tasks: ssh.yml
+
+- name: Configure fail2ban
+  ansible.builtin.import_tasks: fail2ban.yml
+  when: server_hardening_fail2ban_enabled | bool
+
+- name: Configure unattended upgrades
+  ansible.builtin.import_tasks: unattended_upgrades.yml
+  when: server_hardening_unattended_upgrades_enabled | bool
+
+- name: Apply sysctl hardening
+  ansible.builtin.import_tasks: sysctl.yml
+
+- name: Configure auditd
+  ansible.builtin.import_tasks: auditd.yml
+  when: server_hardening_auditd_enabled | bool

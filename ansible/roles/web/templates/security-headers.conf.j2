@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+# Include in every server block, and again in any location that sets its own
+# add_header (Nginx does not inherit add_header into such locations).
+add_header Strict-Transport-Security $hsts_header always;
+add_header X-Content-Type-Options "nosniff" always;
+add_header X-Frame-Options "{{ web_frame_options }}" always;
+add_header Referrer-Policy "{{ web_referrer_policy }}" always;
+add_header Content-Security-Policy "{{ web_content_security_policy }}" always;
+add_header Permissions-Policy "{{ web_permissions_policy }}" always;
+add_header Cross-Origin-Opener-Policy "same-origin" always;

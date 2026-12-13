@@ -1,0 +1,4 @@
+# {{ ansible_managed }}
+{% for key, value in (server_hardening_sysctl_defaults | combine(server_hardening_sysctl_overrides)) | dictsort %}
+{{ key }} = {{ value }}
+{% endfor %}

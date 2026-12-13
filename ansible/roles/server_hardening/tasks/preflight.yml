@@ -1,0 +1,41 @@
+---
+- name: Check the target is a supported Ubuntu release
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Ubuntu'
+      - ansible_facts.distribution_major_version is version('22', '>=')
+    fail_msg: "server_hardening supports Ubuntu 22.04 and newer (found {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }})."
+    quiet: true
+
+- name: Check the SSH port is valid
+  ansible.builtin.assert:
+    that:
+      - server_hardening_ssh_port | int > 0
+      - server_hardening_ssh_port | int < 65536
+    fail_msg: "server_hardening_ssh_port must be between 1 and 65535."
+    quiet: true
+
+- name: Look up the admin user
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ server_hardening_ssh_admin_user }}"
+  when: server_hardening_ssh_lockout_check | bool
+
+- name: Check whether the admin user already has authorized keys
+  ansible.builtin.stat:
+    path: "{{ ansible_facts.getent_passwd[server_hardening_ssh_admin_user][4] }}/.ssh/authorized_keys"
+  register: server_hardening_existing_keys
+  when: server_hardening_ssh_lockout_check | bool
+
+- name: Refuse to disable password login without a working key
+  ansible.builtin.assert:
+    that:
+      - >-
+        (server_hardening_ssh_authorized_keys | length > 0)
+        or (server_hardening_existing_keys.stat.exists and server_hardening_existing_keys.stat.size > 0)
+    fail_msg: >-
+      {{ server_hardening_ssh_admin_user }} has no authorized_keys and none were supplied in
+      server_hardening_ssh_authorized_keys. Disabling password login now could lock you out.
+      Add a key, or set server_hardening_ssh_lockout_check=false if you manage access via SSM.
+    quiet: true
+  when: server_hardening_ssh_lockout_check | bool

@@ -1,0 +1,47 @@
+---
+- name: Deny all incoming traffic by default
+  community.general.ufw:
+    default: deny
+    direction: incoming
+
+- name: Allow all outgoing traffic by default
+  community.general.ufw:
+    default: allow
+    direction: outgoing
+
+# The ufw module cannot read the logging level while UFW is inactive and then
+# reports "changed" on every run, so compare with ufw.conf first.
+- name: Read the configured UFW logging level
+  ansible.builtin.slurp:
+    src: /etc/ufw/ufw.conf
+  register: server_hardening_ufw_conf
+
+- name: Set UFW logging level
+  community.general.ufw:
+    logging: "{{ server_hardening_ufw_logging }}"
+  when: >-
+    (server_hardening_ufw_conf.content | b64decode
+     | regex_search('(?m)^LOGLEVEL=(\\S+)', '\\1') | default([''], true) | first)
+    != (server_hardening_ufw_logging | string)
+
+- name: Allow (rate-limited) SSH on the custom port
+  community.general.ufw:
+    rule: limit
+    port: "{{ server_hardening_ssh_port | string }}"
+    proto: tcp
+    from_ip: "{{ item }}"
+    comment: ssh
+  loop: "{{ server_hardening_ssh_allowed_sources }}"
+
+- name: Allow application ports
+  community.general.ufw:
+    rule: allow
+    port: "{{ item | string }}"
+    proto: tcp
+    comment: app
+  loop: "{{ server_hardening_ufw_allowed_tcp_ports }}"
+
+- name: Enable UFW
+  community.general.ufw:
+    state: enabled
+  when: server_hardening_ufw_activate | bool

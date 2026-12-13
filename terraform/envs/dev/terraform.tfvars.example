@@ -1,0 +1,37 @@
+# Copy to terraform.tfvars (git-ignored) and adjust. Every value here has a default;
+# only set what you want to change. All values below are placeholders.
+
+aws_region  = "us-east-1"
+project     = "webstack"
+environment = "dev"
+owner       = "your-handle"
+
+# Restrict the ALB to your own public IP while experimenting (203.0.113.0/24 is a
+# documentation range, replace it).
+# alb_ingress_cidr_blocks = ["203.0.113.10/32"]
+
+# HTTPS: an ACM certificate in the same region. Placeholder ARN, not a real one.
+# certificate_arn = "arn:aws:acm:us-east-1:123456789012:certificate/00000000-0000-0000-0000-000000000000"
+
+# Compute (Graviton types such as t4g.micro automatically pick the arm64 AMI).
+instance_type        = "t3.micro"
+ubuntu_release       = "24.04"
+asg_min_size         = 1
+asg_max_size         = 2
+asg_desired_capacity = 1
+
+# SSH is closed by default; use SSM Session Manager. To allow SSH from one address:
+# admin_cidr_blocks = ["203.0.113.10/32"]
+# key_name          = "my-keypair"
+ssh_port = 2222
+
+# NAT gateway is billed per hour; leave false unless you need private-only instances.
+enable_nat_gateway = false
+
+# Database
+db_enabled        = true
+db_engine         = "postgres" # or "mysql"
+db_instance_class = "db.t3.micro"
+
+# Alarms go here; confirm the subscription email AWS sends you.
+alarm_email = "you@example.com"

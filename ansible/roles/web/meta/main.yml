@@ -1,0 +1,18 @@
+---
+galaxy_info:
+  role_name: web
+  namespace: devvratcse
+  author: Dev Vrat
+  description: Nginx with security headers and a sample app vhost behind an AWS ALB.
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+  galaxy_tags:
+    - nginx
+    - web
+    - security
+dependencies: []

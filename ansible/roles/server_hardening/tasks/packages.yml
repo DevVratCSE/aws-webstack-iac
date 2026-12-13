@@ -1,0 +1,12 @@
+---
+- name: Install baseline security packages
+  ansible.builtin.apt:
+    name:
+      - openssh-server
+      - ufw
+      - fail2ban
+      - python3-systemd
+      - unattended-upgrades
+    state: present
+    update_cache: true
+    cache_valid_time: 3600

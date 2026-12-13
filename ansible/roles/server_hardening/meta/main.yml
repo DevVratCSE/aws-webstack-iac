@@ -1,0 +1,19 @@
+---
+galaxy_info:
+  role_name: server_hardening
+  namespace: devvratcse
+  author: Dev Vrat
+  description: Baseline Ubuntu hardening - key-only SSH on a custom port, UFW, fail2ban, unattended upgrades, sysctl, optional auditd.
+  license: MIT
+  min_ansible_version: "2.16"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+  galaxy_tags:
+    - security
+    - hardening
+    - ssh
+    - firewall
+dependencies: []

@@ -1,0 +1,48 @@
+---
+# Dynamic inventory: finds the instances Terraform launched by their tags.
+# File name must end in aws_ec2.yml / aws_ec2.yaml for the plugin to pick it up.
+# Needs boto3/botocore and AWS credentials in the environment (AWS_PROFILE etc.).
+#
+#   ansible-inventory -i inventory/aws_ec2.yml --graph
+plugin: amazon.aws.aws_ec2
+
+regions:
+  - us-east-1
+
+filters:
+  instance-state-name: running
+  "tag:Project": webstack
+  "tag:Environment": dev
+  "tag:ManagedBy": terraform
+
+# Host names: the instance ID is stable and unambiguous.
+hostnames:
+  - instance-id
+
+compose:
+  # Without a NAT gateway the instances have public IPs; with one, connect over a
+  # VPN/bastion to the private IP, or switch to SSM (see below).
+  ansible_host: public_ip_address | default(private_ip_address, true)
+  # SSH listens on the custom port that Terraform's user_data configures at boot.
+  ansible_port: 2222
+  ansible_user: "'ubuntu'"
+
+keyed_groups:
+  - key: tags.Environment
+    prefix: env
+  - key: placement.availability_zone
+    prefix: az
+
+groups:
+  web: "tags.Role is defined and tags.Role == 'web'"
+
+# --- SSH-free alternative: AWS Systems Manager Session Manager -------------------
+# Requires the community.aws collection, the session-manager-plugin on the control
+# node, and the backups bucket (the instance role may use its ansible-ssm/ prefix).
+# Uncomment and replace compose above with:
+#
+# compose:
+#   ansible_host: instance_id
+#   ansible_connection: "'community.aws.aws_ssm'"
+#   ansible_aws_ssm_region: "'us-east-1'"
+#   ansible_aws_ssm_bucket_name: "'<backups_bucket_name output>'"

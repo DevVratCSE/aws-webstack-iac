@@ -1,0 +1,32 @@
+---
+# Sample app served by Nginx behind the ALB.
+web_app_name: sampleapp
+web_root: "/var/www/{{ web_app_name }}"
+web_listen_port: 80
+# Also listen on IPv6 (disable where the kernel has IPv6 turned off, e.g. some containers).
+web_listen_ipv6: true
+web_server_name: "_"
+web_health_check_path: /healthz
+
+# Optional: reverse-proxy "/" to an app server (e.g. "127.0.0.1:8080") instead of
+# serving the static sample page.
+web_upstream: ""
+
+# The ALB connects from inside the VPC; trust X-Forwarded-For only from there.
+web_trusted_proxy_cidrs:
+  - 10.20.0.0/16
+
+web_client_max_body_size: 1m
+
+# --- Security headers -------------------------------------------------------
+# HSTS is only sent when the ALB says the client used HTTPS (X-Forwarded-Proto),
+# because browsers ignore it over plain HTTP and it must never pin an HTTP-only site.
+web_hsts_max_age: 31536000
+web_hsts_include_subdomains: true
+
+# Placeholder CSP for a static page with no third-party assets. Tighten or extend
+# it for your real app; test with Content-Security-Policy-Report-Only first.
+web_content_security_policy: "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+web_referrer_policy: strict-origin-when-cross-origin
+web_permissions_policy: "geolocation=(), microphone=(), camera=(), payment=()"
+web_frame_options: DENY

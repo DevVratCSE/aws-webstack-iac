@@ -1,0 +1,46 @@
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+plan.txt
+crash.log
+# Lock files are committed for root configurations (bootstrap, envs/*) only;
+# reusable modules leave provider selection to the root that calls them.
+terraform/modules/**/.terraform.lock.hcl
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Variable files may hold emails, IPs or ARNs: only the examples are committed.
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+backend.hcl
+!backend.hcl.example
+
+# Infracost
+.infracost/
+infracost-*.json
+
+# Ansible / Molecule
+*.retry
+ansible/collections/
+.ansible/
+.cache/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

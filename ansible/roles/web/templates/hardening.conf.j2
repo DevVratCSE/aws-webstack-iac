@@ -1,0 +1,14 @@
+# {{ ansible_managed }}
+# Included in the http {} context by /etc/nginx/nginx.conf.
+
+# Do not advertise the Nginx version.
+server_tokens off;
+
+client_max_body_size {{ web_client_max_body_size }};
+
+# HSTS only when the ALB terminated HTTPS for this request; an empty value means
+# Nginx omits the header entirely.
+map $http_x_forwarded_proto $hsts_header {
+    default "";
+    https   "max-age={{ web_hsts_max_age }}{{ '; includeSubDomains' if web_hsts_include_subdomains | bool else '' }}";
+}
